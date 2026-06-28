@@ -24,7 +24,7 @@ def get_staff_list():
         "Stojka Nadia", "Kapulic Svitlana"
     ]
 
-# Базова матриця позицій та пріоритетів підмін
+# Матриця позицій та пріоритетів підмін
 BASE_POSITIONS = [
     {"id": 1, "name": "odlety + prilety + Rodop + BG (2x)", "main": ["Pozhar Vira", "Olijnyk Olha"], "subs": []},
     {"id": 2, "name": "Nadrozmerky + WC, kuchyn + dilny (1x)", "main": ["Zavadchykova Antonina"], "subs": ["Havadska Nadia"]},
@@ -63,7 +63,7 @@ def start_attendance(message):
         "attendance": {name: True for name in staff},
         "step": "marking_staff"
     }
-    bot.send_message(chat_id, "👋 Вітаю, Шефе! Формуємо безкоштовний графік на завтра.\n\nВсі люди зараз [✅ Є]. Якщо хтось вихідний — натисніть на ім'я, щоб змінити на [❌]:")
+    bot.send_message(chat_id, "👋 Вітаю, Шефе! Формуємо графік на завтра.\n\nВсі люди зараз [✅ Є]. Якщо хтось вихідний — натисніть на ім'я, щоб змінити на [❌]:")
     send_attendance_menu(chat_id)
 
 def send_attendance_menu(chat_id):
@@ -93,7 +93,7 @@ def generate_free_schedule(chat_id):
     pool = list(present_people)
     comments = []
 
-    # 1. Спершу заповнюємо основних людей, які є на зміні
+    # 1. Спершу заповнюємо основних людей
     for pos in BASE_POSITIONS:
         assigned[pos["id"]] = []
         for main_p in pos["main"]:
@@ -118,8 +118,8 @@ def generate_free_schedule(chat_id):
         assigned[28] = list(pool)
         comments.append(f"📌 Вільні залишки ({', '.join(pool)}) направлені на Pochuzkar - A + B + Tra")
 
-    # Формуємо красивий звіт
-    report = "📊 **ФІНАЛЬНИЙ РОБОЧИЙ ГРАФІК (БЕЗКОШТОВНИЙ):**\n\n"
+    # Формуємо звіт
+    report = "📊 **ФІНАЛЬНИЙ РОБОЧИЙ ГРАФІК:**\n\n"
     for pos in BASE_POSITIONS:
         names = ", ".join(assigned[pos["id"]]) if assigned[pos["id"]] else "⚠️ НЕОБХІДНА ПІДМІНА"
         report += f"**{pos['id']}. {pos['name']}**: {names}\n"
