@@ -1,0 +1,153 @@
+import os
+import telebot
+from telebot import types
+import requests
+import anthropic
+
+# 1. ТОКЕНИ ТА НАЛАШТУВАННЯ СИСТЕМИ
+TELEGRAM_TOKEN = "8682658494:AAFnUXntFPY_n4aeYhgIfDUEYxf7EZWbPvE"
+
+# Ключ Anthropic підтягнеться автоматично з налаштувань Render
+CLAUDE_API_KEY = os.environ.get("CLAUDE_API_KEY", "")
+
+bot = telebot.TeleBot(TELEGRAM_TOKEN)
+user_sessions = {}
+
+# Повний список персоналу аеропорту Праги за вашою таблицею
+def get_staff_list():
+    return [
+        "Mazhorov Ivan", "Budko Vlad", "Hural Michailo", "Titarenko Vitalii", 
+        "Pervanchuk Stas", "Petkov Petr", "Smolinskii Oleksandr", "Chubar Andrii", 
+        "Kozyra Petro", "Gorlovich Yevzen", "Mozgovyi Volodymyr", "Demchuk Dima", 
+        "Ilchin Isaiev", "Movchan Viktor", "Shveda Oleksandr", "Kovarz Roman", 
+        "Bradacz Otakar", "Patces Martin", "Pozhar Vira", "Olijnyk Olha",
+        "Zavadchykova Antonina", "Havadska Nadia", "Kuryluk Marii", "Ternuschak Vasylyna",
+        "Moroz Andriana", "Ismatova Marii", "Obicka Valeria", "Barankevych Vira",
+        "Tarnovetska Svitlana", "Havrish Alla", "Vatrava Marii", "Vakarova Tetiana",
+        "Ferluk Marina", "Buchko Olha", "Lukjanova", "Lychko Olha", "Kordyk Halyna",
+        "Zagrichuk Lesia", "Ihnatkova Olha", "Papish Svitlana", "Tyvodar Natalia",
+        "Derda Hanna", "Stets Oksana", "Andrievsky", "Huzenko Vita", "Vejhesh",
+        "Stojka Nadia", "Kapulic Svitlana"
+    ]
+
+# 2. КОМАНДА /START
+@bot.message_handler(commands=['start'])
+def start_attendance(message):
+    chat_id = message.chat.id
+    staff = get_staff_list()
+    
+    user_sessions[chat_id] = {
+        "attendance": {name: True for name in staff},
+        "step": "marking_staff"
+    }
+    
+    bot.send_message(
+        chat_id, 
+        "👋 Вітаю, Шефе! Я готовий зібрати графік на завтра.\n\n"
+        "Усі люди зараз у статусі [✅ Є]. Якщо хтось завтра вихідний або відсутній — просто натисніть на його ім'я, щоб змінити на [❌]:"
+    )
+    send_attendance_menu(chat_id)
+
+def send_attendance_menu(chat_id):
+    session = user_sessions[chat_id]
+    markup = types.InlineKeyboardMarkup(row_width=1)
+    
+    for name, is_present in session["attendance"].items():
+        status = "✅ Є" if is_present else "❌ Відсутній"
+        markup.add(types.InlineKeyboardButton(f"{name}: {status}", callback_data=f"toggle_{name}"))
+        
+    markup.add(types.InlineKeyboardButton("➡️ Список готовий, далі", callback_data="done_attendance"))
+    bot.send_message(chat_id, "Статус робочої зміни:", reply_markup=markup)
+
+# 3. ОБРОБКА КНОПОК ПРИСУТНОСТІ
+@bot.callback_query_handler(func=lambda call: call.data.startswith("toggle_") or call.data == "done_attendance")
+def handle_clicks(call):
+    chat_id = call.message.chat.id
+    
+    if call.data == "done_attendance":
+        user_sessions[chat_id]["step"] = "waiting_notes"
+        bot.send_message(
+            chat_id, 
+            "📝 Чудово! Тепер напишіть сюди будь-які особливі розпорядження живим текстом.\n\n"
+            "Наприклад:\n*«Івана на вікна не став, кинь на возики Т2. На куліс сьогодні треба менше людей»*.\n\n"
+            "Якщо додаткових вказівок немає — просто напишіть «ні»."
+        )
+        return
+        
+    name = call.data.replace("toggle_", "")
+    user_sessions[chat_id]["attendance"][name] = not user_sessions[chat_id]["attendance"][name]
+    bot.answer_callback_query(call.id, f"Змінено статус: {name}")
+
+# 4. ВЗАЄМОДІЯ З CLAUDE AI ТА СТВОРЕННЯ ГРАФІКА
+@bot.message_handler(func=lambda msg: user_sessions.get(msg.chat.id, {}).get("step") == "waiting_notes")
+def process_generation(message):
+    chat_id = message.chat.id
+    notes = message.text
+    bot.send_message(chat_id, "🤖 Джарвіс прийняв дані. Зв'язуюся з Claude AI, аналізую зони та матрицю замін... Зачекайте пару секунд.")
+    
+    session = user_sessions[chat_id]
+    present = [k for k, v in session["attendance"].items() if v]
+    absent = [k for k, v in session["attendance"].items() if not v]
+    
+    prompt = f"""
+    Ти — інтелектуальний координатор змін клінінгу в Аеропорту Праги (Термінал 1 та 2).
+    Твоє завдання — згенерувати фінальну текстову розстановку людей по 29 позиціях (Úsek) на основі вхідних даних, суворо дотримуючись логіки замін.
+    
+    СПИСОК ПРИСУТНІХ НА ЗАВТРА: {present}
+    СПИСОК ВІДСУТНІХ/ВИХІДНИХ: {absent}
+    ВКАЗІВКИ МЕНЕДЖЕРА: "{notes}"
+    
+    БАЗОВІ ПОЗИЦІЇ ТА ОСНОВНИЙ ПЕРСОНАЛ (якщо присутні, ставимо їх сюди):
+    1. odlety + prilety + Rodop + BG (2x): Pozhar Vira, Olijnyk Olha
+    2. Nadrozmerky + WC, kuchyn + dilny (1x): Zavadchykova Antonina (Підміна: Havadska Nadia)
+    3. Gate A + Prst (2x): Kuryluk Marii, Ternuschak Vasylyna
+    4. Gate B (2x): Moroz Andriana, Ismatova Marii
+    5. Veterina + sv30 (1x): Obicka Valeria (Підміна: Barankevych Vira, Tarnovetska Svitlana)
+    6. Tranzit (1x): Havrish Alla
+    7. Plocha (1x): Barankevych Vira (Підміна: Havadska Nadia, Vatrava Marii)
+    8. Vratnice, Depo, kurty (1x): Vakarova Tetiana
+    9. PC, Výtopna (1x): Ferluk Marina (Підміна: Buchko Olha, Lukjanova)
+    10. PC + PD + PA schody (1x): Buchko Olha
+    11. Terasa, PC stroj, taxi (1x): Lychko Olha
+    12. T2 + Satny (1x): Vatrava Marii (Підміна: Kordyk Halyna, Buchko Olha, Vakarova Tetiana, Zagrichuk Lesia)
+    13. VIP MasterCard (4x): Ihnatkova Olha, Papish Svitlana, Pozhar Vira, Tyvodar Natalia
+    14. VIP Continental: Derda Hanna, Stets Oksana
+    15. Okna (основна) (2x): Mazhorov Ivan, Titarenko Vitalii (Підміна: Budko Vlad, Pervanchuk Stas)
+    16. Okna (дублююча) (2x): Дублюється з №15
+    17. Otpad: Bradacz Otakar, Kovarz Roman (Підміна: Hural Michailo, Gorlovich Yevzen, Chubar Andrii)
+    18. Stroj Gate A (1x): Demchuk Dima (Підміна: Pervanchuk Stas, Chubar Andrii)
+    19. Stroj Gate B (1x): Smolinskii Oleksandr (Підміна: Pervanchuk Stas, Chubar Andrii)
+    20. Stroj Haly (1x): Petkov Petr (Підміна: Smolinskii Oleksandr, Pervanchuk Stas)
+    21. Ridic (водій): Pervanchuk Stas, Patces Martin
+    22. Tridirna (1x): Andrievsky
+    23. Svoz voziku - T2 (1x): Hural Michailo, Kozyra Petro (Підміна: Chubar Andrii, Shveda Oleksandr)
+    24. Svoz voziku - T1 (3x): Ilchin Isaiev, Gorlovich Yevzen, Chubar Andrii, Mozgovyi Volodymyr (Підміна: Kozyra Petro, Shveda Oleksandr)
+    25. kuchyn (Ismatova 11-18) (1x): Ismatova Marii
+    26. kuchyn - b/te nádob (2x): Huzenko Vita (Підміна: Vejhesh)
+    27. Kuchyn - pomocn sila / kotly (2x): Stojka Nadia, Kapulic Svitlana
+    28. Pochuzkar - A + B + Tra: Вільні залишки персоналу
+    29. Bonbon: Ismatova Marii, Kuryluk Marii, Huzenko Vita
+    
+    ПРАВИЛА РОЗСТАНОВКИ ТА ЗАМІН:
+    - Якщо основна людина відсутня, на її місце ОБОВ'ЯЗКОВО ставиться людина з колонки 'Підміна'.
+    - Якщо підміни теж немає, переведи когось із вільних залишків або менш критичних позицій (наприклад, возики чи гарячі позиції типу 28, 29).
+    - Вказівки менеджера мають АБСОЛЮТНИЙ пріоритет над базовою схемою.
+    
+    Видай гарно оформлений, чіткий звіт українською мовою. Кожна позиція (з 1 по 29) має містити конкретне ім'я з тих, хто завтра [Є]. В кінці зроби короткий блок 'Коментар до замін', де поясни, чому і кого куди переставив.
+    """
+    
+    try:
+        client = anthropic.Anthropic(api_key=CLAUDE_API_KEY)
+        response = client.messages.create(
+            model="claude-3-5-sonnet-20241022",
+            max_tokens=2500,
+            messages=[{"role": "user", "content": prompt}]
+        )
+        bot.send_message(chat_id, "📊 **ФІНАЛЬНИЙ ВЕЧІРНІЙ ГРАФІК:**\n\n" + response.content[0].text, parse_mode="Markdown")
+    except Exception as e:
+        bot.send_message(chat_id, f"❌ Помилка Claude AI. Перевірте, чи внесено API-ключ у Render. Текст помилки: {e}")
+    
+    user_sessions[chat_id]["step"] = None
+
+if __name__ == "__main__":
+    bot.infinity_polling()
